@@ -1,0 +1,59 @@
+# Laravel
+vendor/
+node_modules/
+/public/build/
+/public/hot
+/public/storage
+/storage/*.key
+/bootstrap/cache/*.php
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Storage and logs
+/storage/logs/*
+/storage/framework/cache/*
+/storage/framework/sessions/*
+/storage/framework/views/*
+/storage/framework/testing/*
+/storage/app/public/*
+*.log
+
+# Database backups
+*.sql
+*.sql.gz
+*.sqlite
+*.sqlite3
+
+# Authentication and credentials
+auth.json
+*.pem
+*.key
+firebase-config.json
+service-account.json
+
+# IDE
+/.idea/
+/.vscode/
+*.swp
+
+# Operating system
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Testing
+.phpunit.result.cache
+/.phpunit.cache/
+/coverage/
+
+# Miscellaneous
+Homestead.json
+Homestead.yaml
+npm-debug.log*
+yarn-error.log*
+/.phpactor.json
+/.fleet/
+/.phpunit.cache
