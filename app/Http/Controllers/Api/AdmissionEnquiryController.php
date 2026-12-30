@@ -5,12 +5,54 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Admission;
 use App\Models\Enquiry;
+use App\Models\OnlineAdmissionForm;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Carbon\Carbon;
 
 class AdmissionEnquiryController extends Controller
 {
+    public function saveConversionReference(Request $request)
+    {
+        $data = $request->validate([
+            'enquiry_number' => 'required|string|max:30',
+            'form_id' => 'required|string|max:100',
+        ]);
+
+        return DB::transaction(function () use ($data) {
+            $enquiry = Enquiry::where('enquiry_number', $data['enquiry_number'])
+                ->lockForUpdate()
+                ->first();
+
+            if (!$enquiry) {
+                return response()->json(['status' => false, 'message' => 'Enquiry not found.'], 404);
+            }
+
+            $form = OnlineAdmissionForm::where('form_id', $data['form_id'])
+                ->whereNotNull('nar_id')
+                ->where('nar_id', $enquiry->nar_id)
+                ->first(['form_id']);
+
+            if (!$form) {
+                return response()->json(['status' => false, 'message' => 'Form not found for this registration.'], 404);
+            }
+
+            if (filled($enquiry->conversion_reference) && $enquiry->conversion_reference !== $form->form_id) {
+                return response()->json(['status' => false, 'message' => 'Enquiry already linked to another form.'], 409);
+            }
+
+            if ($enquiry->conversion_reference !== $form->form_id) {
+                $enquiry->conversion_reference = $form->form_id;
+                $enquiry->save();
+            }
+
+            return response()->json([
+                'status' => true,
+                'data' => $enquiry->only(['enquiry_number', 'conversion_reference']),
+            ]);
+        });
+    }
+
     /**
      * ============================================================
      * ACTIVE ACADEMIC YEAR (from settings table)
@@ -51,7 +93,7 @@ class AdmissionEnquiryController extends Controller
             ->where('academic_yr', '>', $active)
             ->orderBy('academic_yr')
             ->pluck('academic_yr')
-            ->map(fn ($year) => trim((string) $year))
+            ->map(fn($year) => trim((string) $year))
             ->all();
 
         return array_values(array_unique(array_merge([$active], $upcoming)));
@@ -75,9 +117,7 @@ class AdmissionEnquiryController extends Controller
             'parent_id',
             'parentId',
         ] as $alternateKey) {
-
             if ($request->has($alternateKey)) {
-
                 $request->merge([
                     'nar_id' => $request->input($alternateKey)
                 ]);
@@ -86,7 +126,6 @@ class AdmissionEnquiryController extends Controller
             }
         }
     }
-
 
     /**
      * ============================================================
@@ -118,13 +157,11 @@ class AdmissionEnquiryController extends Controller
 
         return response()->json([
             'success' => true,
-
             'data' => [
                 'classes' => $classes
             ]
         ]);
     }
-
 
     /**
      * ============================================================
@@ -147,13 +184,11 @@ class AdmissionEnquiryController extends Controller
 
         return response()->json([
             'success' => true,
-
             'data' => [
                 'genders' => $genders
             ]
         ]);
     }
-
 
     /**
      * ============================================================
@@ -187,14 +222,12 @@ class AdmissionEnquiryController extends Controller
         ];
 
         $validated = $request->validate([
-    // Keep all existing validation rules
-
-    'class_id' => ['required', 'integer', 'min:1'],
-    'class' => ['nullable', 'string', 'max:100'],
-    'academic_yr' => ['nullable', 'string', 'max:20'],
-
-    // Keep remaining validation rules
-]);
+            // Keep all existing validation rules
+            'class_id' => ['required', 'integer', 'min:1'],
+            'class' => ['nullable', 'string', 'max:100'],
+            'academic_yr' => ['nullable', 'string', 'max:20'],
+            // Keep remaining validation rules
+        ]);
 
         foreach ($aliases as $field => $alternateKeys) {
             if ($request->filled($field)) {
@@ -216,11 +249,11 @@ class AdmissionEnquiryController extends Controller
         }
 
         /*
-        |--------------------------------------------------------------------------
-        | Academic years allowed for enquiries
-        | (active year + upcoming years from the settings table)
-        |--------------------------------------------------------------------------
-        */
+         * |--------------------------------------------------------------------------
+         * | Academic years allowed for enquiries
+         * | (active year + upcoming years from the settings table)
+         * |--------------------------------------------------------------------------
+         */
 
         $academicYears = $this->enquiryAcademicYears();
 
@@ -232,32 +265,31 @@ class AdmissionEnquiryController extends Controller
         $requestedYear = trim((string) $request->input('academic_yr'));
 
         /*
-        |--------------------------------------------------------------------------
-        | If a class_id was sent, convert it to the class name
-        | (class table, active + upcoming academic years)
-        |--------------------------------------------------------------------------
-        */
+         * |--------------------------------------------------------------------------
+         * | If a class_id was sent, convert it to the class name
+         * | (class table, active + upcoming academic years)
+         * |--------------------------------------------------------------------------
+         */
 
         if ($request->filled('class') && is_numeric($request->input('class'))) {
-
             $class = DB::table('class')
-    ->select('class_id', 'name', 'academic_yr')
-    ->where('class_id', $validated['class_id'])
-    ->first();
+                ->select('class_id', 'name', 'academic_yr')
+                ->where('class_id', $validated['class_id'])
+                ->first();
 
-if (!$class) {
-    return response()->json([
-        'success' => false,
-        'message' => 'Selected class not found.',
-    ], 422);
-}
+            if (!$class) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Selected class not found.',
+                ], 422);
+            }
 
-if (empty($class->academic_yr)) {
-    return response()->json([
-        'success' => false,
-        'message' => 'Academic year not found for selected class.',
-    ], 422);
-}
+            if (empty($class->academic_yr)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Academic year not found for selected class.',
+                ], 422);
+            }
 
             if ($class) {
                 $request->merge(['class' => $class->name]);
@@ -266,12 +298,11 @@ if (empty($class->academic_yr)) {
 
         $this->resolveNarId($request);
 
-
         /*
-        |--------------------------------------------------------------------------
-        | Normalize Gender
-        |--------------------------------------------------------------------------
-        */
+         * |--------------------------------------------------------------------------
+         * | Normalize Gender
+         * |--------------------------------------------------------------------------
+         */
 
         $genderInput = trim((string) $request->input('gender'));
 
@@ -302,15 +333,13 @@ if (empty($class->academic_yr)) {
             $request->merge(['gender' => $genderMap[$genderNormalized]]);
         }
 
-
         /*
-        |--------------------------------------------------------------------------
-        | Normalize Class
-        |--------------------------------------------------------------------------
-        */
+         * |--------------------------------------------------------------------------
+         * | Normalize Class
+         * |--------------------------------------------------------------------------
+         */
 
         if ($request->has('class')) {
-
             $request->merge([
                 'class' => trim(
                     (string) $request->input('class')
@@ -318,12 +347,11 @@ if (empty($class->academic_yr)) {
             ]);
         }
 
-
         /*
-        |--------------------------------------------------------------------------
-        | Normalize String Fields
-        |--------------------------------------------------------------------------
-        */
+         * |--------------------------------------------------------------------------
+         * | Normalize String Fields
+         * |--------------------------------------------------------------------------
+         */
 
         foreach ([
             'first_name',
@@ -338,9 +366,7 @@ if (empty($class->academic_yr)) {
             'email',
             'question'
         ] as $field) {
-
             if ($request->has($field)) {
-
                 $value = $request->input($field);
 
                 $request->merge([
@@ -351,21 +377,19 @@ if (empty($class->academic_yr)) {
             }
         }
 
-
         /*
-        |--------------------------------------------------------------------------
-        | Normalize All Documents Available
-        |--------------------------------------------------------------------------
-        |
-        | Database:
-        |
-        | Y = Yes
-        | N = No
-        |
-        */
+         * |--------------------------------------------------------------------------
+         * | Normalize All Documents Available
+         * |--------------------------------------------------------------------------
+         * |
+         * | Database:
+         * |
+         * | Y = Yes
+         * | N = No
+         * |
+         */
 
         if ($request->has('all_documents_available')) {
-
             $documentsInput =
                 $request->input('all_documents_available');
 
@@ -377,11 +401,9 @@ if (empty($class->academic_yr)) {
                 strtolower((string) $documentsInput) === 'yes' ||
                 strtolower((string) $documentsInput) === 'true'
             ) {
-
                 $request->merge([
                     'all_documents_available' => 'Y'
                 ]);
-
             } elseif (
                 $documentsInput === false ||
                 $documentsInput === 0 ||
@@ -390,34 +412,31 @@ if (empty($class->academic_yr)) {
                 strtolower((string) $documentsInput) === 'no' ||
                 strtolower((string) $documentsInput) === 'false'
             ) {
-
                 $request->merge([
                     'all_documents_available' => 'N'
                 ]);
             }
         }
 
-
         /*
-        |--------------------------------------------------------------------------
-        | Normalize Sibling Checkbox
-        |--------------------------------------------------------------------------
-        |
-        | Frontend can send:
-        |
-        | true / false
-        | 1 / 0
-        | Y / N
-        | yes / no
-        |
-        | Database stores:
-        |
-        | Y / N
-        |
-        */
+         * |--------------------------------------------------------------------------
+         * | Normalize Sibling Checkbox
+         * |--------------------------------------------------------------------------
+         * |
+         * | Frontend can send:
+         * |
+         * | true / false
+         * | 1 / 0
+         * | Y / N
+         * | yes / no
+         * |
+         * | Database stores:
+         * |
+         * | Y / N
+         * |
+         */
 
         if ($request->has('sibling_currently_studying')) {
-
             $siblingInput =
                 $request->input(
                     'sibling_currently_studying'
@@ -431,11 +450,9 @@ if (empty($class->academic_yr)) {
                 strtolower((string) $siblingInput) === 'yes' ||
                 strtolower((string) $siblingInput) === 'true'
             ) {
-
                 $request->merge([
                     'sibling_currently_studying' => 'Y'
                 ]);
-
             } elseif (
                 $siblingInput === false ||
                 $siblingInput === 0 ||
@@ -444,63 +461,53 @@ if (empty($class->academic_yr)) {
                 strtolower((string) $siblingInput) === 'no' ||
                 strtolower((string) $siblingInput) === 'false'
             ) {
-
                 $request->merge([
                     'sibling_currently_studying' => 'N'
                 ]);
             }
         }
 
-
         /*
-        |--------------------------------------------------------------------------
-        | Validate Request
-        |--------------------------------------------------------------------------
-        */
+         * |--------------------------------------------------------------------------
+         * | Validate Request
+         * |--------------------------------------------------------------------------
+         */
 
         $validated = $request->validate([
-
             /*
-            |--------------------------------------------------------------------------
-            | Parent / Registration
-            |--------------------------------------------------------------------------
-            */
-
+             * |--------------------------------------------------------------------------
+             * | Parent / Registration
+             * |--------------------------------------------------------------------------
+             */
             'nar_id' => [
                 'nullable',
                 'integer'
             ],
 
-
             /*
-            |--------------------------------------------------------------------------
-            | Student Details
-            |--------------------------------------------------------------------------
-            */
-
+             * |--------------------------------------------------------------------------
+             * | Student Details
+             * |--------------------------------------------------------------------------
+             */
             'first_name' => [
                 'required',
                 'string',
                 'max:100'
             ],
-
             'middle_name' => [
                 'nullable',
                 'string',
                 'max:100'
             ],
-
             'last_name' => [
                 'nullable',
                 'string',
                 'max:100'
             ],
-
             'dob' => [
                 'required',
                 'string'
             ],
-
             'gender' => [
                 'required',
                 'string',
@@ -525,138 +532,117 @@ if (empty($class->academic_yr)) {
                 'max:20'
             ],
 
-
             /*
-            |--------------------------------------------------------------------------
-            | Parent Details
-            |--------------------------------------------------------------------------
-            */
-
+             * |--------------------------------------------------------------------------
+             * | Parent Details
+             * |--------------------------------------------------------------------------
+             */
             'father_name' => [
                 'nullable',
                 'string',
                 'max:100'
             ],
-
             'mother_name' => [
                 'nullable',
                 'string',
                 'max:100'
             ],
 
-
             /*
-            |--------------------------------------------------------------------------
-            | Contact Details
-            |--------------------------------------------------------------------------
-            */
-
+             * |--------------------------------------------------------------------------
+             * | Contact Details
+             * |--------------------------------------------------------------------------
+             */
             'contact_no' => [
                 'required',
                 'string',
                 'max:20'
             ],
-
             'email' => [
                 'nullable',
                 'email',
                 'max:150'
             ],
 
-
             /*
-            |--------------------------------------------------------------------------
-            | School Details
-            |--------------------------------------------------------------------------
-            */
-
+             * |--------------------------------------------------------------------------
+             * | School Details
+             * |--------------------------------------------------------------------------
+             */
             'current_school' => [
                 'nullable',
                 'string',
                 'max:200'
             ],
 
-
             /*
-            |--------------------------------------------------------------------------
-            | Address
-            |--------------------------------------------------------------------------
-            */
-
+             * |--------------------------------------------------------------------------
+             * | Address
+             * |--------------------------------------------------------------------------
+             */
             'address' => [
                 'nullable',
                 'string'
             ],
-
             'pincode' => [
                 'nullable',
                 'string',
                 'max:10'
             ],
 
-
             /*
-            |--------------------------------------------------------------------------
-            | Sibling
-            |--------------------------------------------------------------------------
-            */
-
+             * |--------------------------------------------------------------------------
+             * | Sibling
+             * |--------------------------------------------------------------------------
+             */
             'sibling_currently_studying' => [
                 'nullable',
                 'string',
                 'in:Y,N'
             ],
 
-
             /*
-            |--------------------------------------------------------------------------
-            | Documents
-            |--------------------------------------------------------------------------
-            */
-
+             * |--------------------------------------------------------------------------
+             * | Documents
+             * |--------------------------------------------------------------------------
+             */
             'all_documents_available' => [
                 'nullable',
                 'string',
                 'in:Y,N'
             ],
 
-
             /*
-            |--------------------------------------------------------------------------
-            | Question
-            |--------------------------------------------------------------------------
-            */
-
+             * |--------------------------------------------------------------------------
+             * | Question
+             * |--------------------------------------------------------------------------
+             */
             'question' => [
                 'nullable',
                 'string'
             ],
         ]);
 
-
         /*
-        |--------------------------------------------------------------------------
-        | Get Parent nar_id
-        |--------------------------------------------------------------------------
-        */
+         * |--------------------------------------------------------------------------
+         * | Get Parent nar_id
+         * |--------------------------------------------------------------------------
+         */
 
         $narId = $validated['nar_id'] ?? null;
 
-
         /*
-        |--------------------------------------------------------------------------
-        | At Least One Parent Name Required
-        |--------------------------------------------------------------------------
-        */
+         * |--------------------------------------------------------------------------
+         * | At Least One Parent Name Required
+         * |--------------------------------------------------------------------------
+         */
 
         if (
             empty($validated['father_name']) &&
             empty($validated['mother_name'])
         ) {
-
             return response()->json([
                 'success' => false,
-
                 'message' =>
                     'At least one parent name is required.'
             ], 422);
@@ -692,37 +678,31 @@ if (empty($class->academic_yr)) {
             $narId = $registration->nar_id;
         }
 
-
         /*
-        |--------------------------------------------------------------------------
-        | Find Selected Class
-        | (class table, active + upcoming academic years from settings)
-        |--------------------------------------------------------------------------
-        */
+         * |--------------------------------------------------------------------------
+         * | Find Selected Class
+         * | (class table, active + upcoming academic years from settings)
+         * |--------------------------------------------------------------------------
+         */
 
         $className =
             trim($validated['class']);
 
-        
-
-
         /*
-        |--------------------------------------------------------------------------
-        | Convert Gender For Database
-        |--------------------------------------------------------------------------
-        */
+         * |--------------------------------------------------------------------------
+         * | Convert Gender For Database
+         * |--------------------------------------------------------------------------
+         */
 
         $gender = $validated['gender'];
 
-
         /*
-        |--------------------------------------------------------------------------
-        | Convert Date Of Birth
-        |--------------------------------------------------------------------------
-        */
+         * |--------------------------------------------------------------------------
+         * | Convert Date Of Birth
+         * |--------------------------------------------------------------------------
+         */
 
         try {
-
             $dobValue = trim($validated['dob']);
             $dobFormat = preg_match('/^\d{4}-\d{2}-\d{2}$/', $dobValue)
                 ? 'Y-m-d'
@@ -734,43 +714,37 @@ if (empty($class->academic_yr)) {
             }
 
             $dob = $parsedDob->format('Y-m-d');
-
         } catch (\Exception $e) {
-
             return response()->json([
                 'success' => false,
-
                 'message' =>
                     'Invalid date of birth. Please use MM/DD/YYYY format.'
             ], 422);
         }
 
-
         /*
-        |--------------------------------------------------------------------------
-        | Documents Value
-        |--------------------------------------------------------------------------
-        */
+         * |--------------------------------------------------------------------------
+         * | Documents Value
+         * |--------------------------------------------------------------------------
+         */
 
         $documentsAvailable =
             $validated['all_documents_available'] ?? 'N';
 
-
         /*
-        |--------------------------------------------------------------------------
-        | Sibling Value
-        |--------------------------------------------------------------------------
-        */
+         * |--------------------------------------------------------------------------
+         * | Sibling Value
+         * |--------------------------------------------------------------------------
+         */
 
         $siblingCurrentlyStudying =
             $validated['sibling_currently_studying'] ?? 'N';
 
-
         /*
-        |--------------------------------------------------------------------------
-        | Generate Enquiry Number
-        |--------------------------------------------------------------------------
-        */
+         * |--------------------------------------------------------------------------
+         * | Generate Enquiry Number
+         * |--------------------------------------------------------------------------
+         */
 
         $year =
             now()->format('Y');
@@ -781,12 +755,10 @@ if (empty($class->academic_yr)) {
                 'like',
                 'ENQ-' . $year . '-%'
             )
-            ->orderByDesc('id')
-            ->first();
-
+                ->orderByDesc('id')
+                ->first();
 
         if ($lastEnquiry) {
-
             $lastNumber =
                 (int) substr(
                     $lastEnquiry->enquiry_number,
@@ -798,254 +770,222 @@ if (empty($class->academic_yr)) {
 
             $nextNumber =
                 $lastNumber + 1;
-
         } else {
-
             $nextNumber = 1;
         }
 
-
         $enquiryNumber =
-            'ENQ-' .
-            $year .
-            '-' .
-            str_pad(
+            'ENQ-'
+            . $year
+            . '-'
+            . str_pad(
                 $nextNumber,
                 4,
                 '0',
                 STR_PAD_LEFT
             );
 
-
         /*
-        |--------------------------------------------------------------------------
-        | Save Enquiry
-        |--------------------------------------------------------------------------
-        */
+         * |--------------------------------------------------------------------------
+         * | Save Enquiry
+         * |--------------------------------------------------------------------------
+         */
 
         $enquiry =
             Enquiry::create([
-
                 'nar_id' =>
                     $narId,
-
                 'enquiry_number' =>
                     $enquiryNumber,
 
                 /*
-                | Every new enquiry starts as: new
-                */
+                 * | Every new enquiry starts as: new
+                 */
                 'status' =>
                     'new',
 
                 /*
-                | Student Details
-                */
+                 * | Student Details
+                 */
                 'first_name' =>
                     trim(
                         $validated['first_name']
                     ),
-
                 'middle_name' =>
                     !empty($validated['middle_name'])
                         ? trim($validated['middle_name'])
                         : null,
-
                 'last_name' =>
                     !empty($validated['last_name'])
                         ? trim($validated['last_name'])
                         : null,
-
                 'dob' =>
                     $dob,
-
                 'gender' =>
                     $gender,
 
                 /*
-                | Class
-                */
+                 * | Class
+                 */
                 'class' =>
                     $class->name,
 
                 /*
-                | Academic year of the selected class
-                */
+                 * | Academic year of the selected class
+                 */
                 'academic_yr' =>
                     $class->academic_yr,
 
                 /*
-                | Parent Details
-                */
+                 * | Parent Details
+                 */
                 'father_name' =>
                     !empty($validated['father_name'])
                         ? trim($validated['father_name'])
                         : null,
-
                 'mother_name' =>
                     !empty($validated['mother_name'])
                         ? trim($validated['mother_name'])
                         : null,
 
                 /*
-                | Contact Details
-                */
+                 * | Contact Details
+                 */
                 'contact_no' =>
                     trim(
                         $validated['contact_no']
                     ),
-
                 'email' =>
                     $validated['email'] ?? null,
 
                 /*
-                | School Details
-                */
+                 * | School Details
+                 */
                 'current_school' =>
                     isset($validated['current_school'])
                         ? trim($validated['current_school'])
                         : null,
 
                 /*
-                | Address
-                */
+                 * | Address
+                 */
                 'address' =>
                     isset($validated['address'])
                         ? trim($validated['address'])
                         : null,
-
                 'pincode' =>
                     isset($validated['pincode'])
                         ? trim($validated['pincode'])
                         : null,
 
                 /*
-                | Sibling
-                */
+                 * | Sibling
+                 */
                 'sibling_currently_studying' =>
                     $siblingCurrentlyStudying,
 
                 /*
-                | Documents
-                */
+                 * | Documents
+                 */
                 'all_documents_available' =>
                     $documentsAvailable,
 
                 /*
-                | Question
-                */
+                 * | Question
+                 */
                 'question' =>
                     $validated['question'] ?? null,
             ]);
 
-
         /*
-        |--------------------------------------------------------------------------
-        | Success Response
-        |--------------------------------------------------------------------------
-        */
+         * |--------------------------------------------------------------------------
+         * | Success Response
+         * |--------------------------------------------------------------------------
+         */
 
         return response()->json([
-
             'success' =>
                 true,
-
             'message' =>
                 'Admission enquiry submitted successfully.',
-
             'data' => [
-
                 'id' =>
                     $enquiry->id,
-
                 'enquiry_number' =>
                     $enquiry->enquiry_number,
-
                 'status' =>
                     $enquiry->status,
 
                 /*
-                | Student
-                */
+                 * | Student
+                 */
                 'first_name' =>
                     $enquiry->first_name,
-
                 'middle_name' =>
                     $enquiry->middle_name,
-
                 'last_name' =>
                     $enquiry->last_name,
-
                 'dob' =>
                     $enquiry->dob,
-
                 'gender' =>
                     $validated['gender'],
-
                 'class' =>
                     $enquiry->class,
-
                 'academic_yr' =>
                     $enquiry->academic_yr,
 
                 /*
-                | Parent
-                */
+                 * | Parent
+                 */
                 'father_name' =>
                     $enquiry->father_name,
-
                 'mother_name' =>
                     $enquiry->mother_name,
 
                 /*
-                | Contact
-                */
+                 * | Contact
+                 */
                 'contact_no' =>
                     $enquiry->contact_no,
-
                 'email' =>
                     $enquiry->email,
 
                 /*
-                | School
-                */
+                 * | School
+                 */
                 'current_school' =>
                     $enquiry->current_school,
 
                 /*
-                | Address
-                */
+                 * | Address
+                 */
                 'address' =>
                     $enquiry->address,
-
                 'pincode' =>
                     $enquiry->pincode,
 
                 /*
-                | Sibling
-                */
+                 * | Sibling
+                 */
                 'sibling_currently_studying' =>
                     $enquiry->sibling_currently_studying,
 
                 /*
-                | Documents
-                */
+                 * | Documents
+                 */
                 'all_documents_available' =>
                     $enquiry->all_documents_available,
 
                 /*
-                | Question
-                */
+                 * | Question
+                 */
                 'question' =>
                     $enquiry->question,
-
                 'created_at' =>
                     $enquiry->created_at,
             ]
-
         ], 201);
     }
-
 
     /**
      * ============================================================
@@ -1079,7 +1019,8 @@ if (empty($class->academic_yr)) {
 
         $enquiries = Enquiry::query()
             ->leftJoinSub($classes, 'c', function ($join) {
-                $join->on('c.name', '=', 'enquiries.class')
+                $join
+                    ->on('c.name', '=', 'enquiries.class')
                     ->on('c.academic_yr', '=', 'enquiries.academic_yr');
             })
             ->select('enquiries.*', 'c.class_id as matched_class_id')
@@ -1095,121 +1036,100 @@ if (empty($class->academic_yr)) {
 
         $enquiries->transform(
             function ($enquiry) use ($genderMap) {
-
                 return [
-
                     'id' =>
                         $enquiry->id,
-
                     'enquiry_number' =>
                         $enquiry->enquiry_number,
-
                     'status' =>
                         $enquiry->status,
 
                     /*
-                    | Student
-                    */
+                     * | Student
+                     */
                     'first_name' =>
                         $enquiry->first_name,
-
                     'middle_name' =>
                         $enquiry->middle_name,
-
                     'last_name' =>
                         $enquiry->last_name,
-
                     'dob' =>
                         $enquiry->dob,
-
                     'gender' =>
                         $genderMap[
                             $enquiry->gender
                         ] ?? $enquiry->gender,
-
                     'class_id' => $enquiry->matched_class_id ?? $enquiry->class_id,
                     'class' =>
                         $enquiry->class,
-
                     'academic_yr' =>
                         $enquiry->academic_yr,
 
                     /*
-                    | Parent
-                    */
+                     * | Parent
+                     */
                     'father_name' =>
                         $enquiry->father_name,
-
                     'mother_name' =>
                         $enquiry->mother_name,
 
                     /*
-                    | Contact
-                    */
+                     * | Contact
+                     */
                     'contact_no' =>
                         $enquiry->contact_no,
-
                     'email' =>
                         $enquiry->email,
 
                     /*
-                    | School
-                    */
+                     * | School
+                     */
                     'current_school' =>
                         $enquiry->current_school,
 
                     /*
-                    | Address
-                    */
+                     * | Address
+                     */
                     'address' =>
                         $enquiry->address,
-
                     'pincode' =>
                         $enquiry->pincode,
 
                     /*
-                    | Sibling
-                    */
+                     * | Sibling
+                     */
                     'sibling_currently_studying' =>
                         $enquiry->sibling_currently_studying,
 
                     /*
-                    | Documents
-                    */
+                     * | Documents
+                     */
                     'all_documents_available' =>
                         $enquiry->all_documents_available,
 
                     /*
-                    | Question
-                    */
+                     * | Question
+                     */
                     'question' =>
                         $enquiry->question,
-
+                    'form_id' => $enquiry->conversion_reference,
                     'created_at' =>
                         $enquiry->created_at,
-
                     'updated_at' =>
                         $enquiry->updated_at,
                 ];
             }
         );
 
-
         return response()->json([
-
             'success' =>
                 true,
-
             'data' => [
-
                 'enquiries' =>
                     $enquiries,
-
             ]
-
         ]);
     }
-
 
     /**
      * ============================================================
@@ -1238,23 +1158,18 @@ if (empty($class->academic_yr)) {
             'id',
             $id
         )
-        ->where(
-            'nar_id',
-            $narId
-        )
-        ->first();
-
+            ->where(
+                'nar_id',
+                $narId
+            )
+            ->first();
 
         if (!$enquiry) {
-
             return response()->json([
-
                 'success' =>
                     false,
-
                 'message' =>
                     'Admission enquiry not found.'
-
             ], 404);
         }
 
@@ -1265,105 +1180,88 @@ if (empty($class->academic_yr)) {
         ];
 
         return response()->json([
-
             'success' =>
                 true,
-
             'data' => [
-
                 'id' =>
                     $enquiry->id,
-
                 'enquiry_number' =>
                     $enquiry->enquiry_number,
-
                 'status' =>
                     $enquiry->status,
 
                 /*
-                | Student
-                */
+                 * | Student
+                 */
                 'first_name' =>
                     $enquiry->first_name,
-
                 'middle_name' =>
                     $enquiry->middle_name,
-
                 'last_name' =>
                     $enquiry->last_name,
-
                 'dob' =>
                     $enquiry->dob,
-
                 'gender' =>
                     $genderMap[
                         $enquiry->gender
                     ] ?? $enquiry->gender,
-
                 'class' =>
                     $enquiry->class,
-
                 'academic_yr' =>
                     $enquiry->academic_yr,
 
                 /*
-                | Parent
-                */
+                 * | Parent
+                 */
                 'father_name' =>
                     $enquiry->father_name,
-
                 'mother_name' =>
                     $enquiry->mother_name,
 
                 /*
-                | Contact
-                */
+                 * | Contact
+                 */
                 'contact_no' =>
                     $enquiry->contact_no,
-
                 'email' =>
                     $enquiry->email,
 
                 /*
-                | School
-                */
+                 * | School
+                 */
                 'current_school' =>
                     $enquiry->current_school,
 
                 /*
-                | Address
-                */
+                 * | Address
+                 */
                 'address' =>
                     $enquiry->address,
-
                 'pincode' =>
                     $enquiry->pincode,
 
                 /*
-                | Sibling
-                */
+                 * | Sibling
+                 */
                 'sibling_currently_studying' =>
                     $enquiry->sibling_currently_studying,
 
                 /*
-                | Documents
-                */
+                 * | Documents
+                 */
                 'all_documents_available' =>
                     $enquiry->all_documents_available,
 
                 /*
-                | Question
-                */
+                 * | Question
+                 */
                 'question' =>
                     $enquiry->question,
-
                 'created_at' =>
                     $enquiry->created_at,
-
                 'updated_at' =>
                     $enquiry->updated_at,
             ]
-
         ]);
     }
 }
