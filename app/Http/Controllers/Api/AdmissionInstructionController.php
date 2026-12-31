@@ -14,10 +14,8 @@ class AdmissionInstructionController extends Controller
      */
     public function getInstructions(Request $request, $classId): JsonResponse
     {
-        $data = $request->validate(['academic_yr' => 'required|string|max:20']);
         $instruction = AdmissionInstruction::query()
             ->where('class_id', $classId)
-            ->where('academic_yr', $data['academic_yr'])
             ->where('is_active', 'Y')
             ->where('instruction_html', '<>', '')
             ->orderByDesc('admission_instruction_id')
