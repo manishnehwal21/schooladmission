@@ -785,10 +785,6 @@ class AdmissionController extends Controller
                     'password',
                     $otp
                 )
-                ->where(
-                    'IsDelete',
-                    'N'
-                )
                 ->first();
 
         /*
